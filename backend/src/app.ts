@@ -23,6 +23,12 @@ const app = express();
 // ── Disable Express fingerprinting ──────────────────────────────────────────
 app.disable('x-powered-by');
 
+// ── Trust exactly one reverse-proxy hop in production (e.g. Render) ──────────
+// Avoids `trust proxy = true`, which would allow X-Forwarded-For IP spoofing.
+if (IS_PRODUCTION) {
+  app.set('trust proxy', 1);
+}
+
 // ── Method validation (rejects TRACE, CONNECT, etc.) ────────────────────────
 app.use(methodFilter);
 
