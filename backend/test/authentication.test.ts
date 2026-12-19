@@ -15,7 +15,7 @@ process.env.AI_API_KEY = 'test-only';
 
 const [
   { User },
-  { emailService, createEmailService },
+  { emailService, createEmailService, EmailDeliveryUnavailableError },
   { register, login, logout, requestPasswordReset, resetPassword, verifyEmail, resendVerificationEmail },
   { protect, restrictTo },
   { getProfile },
@@ -388,7 +388,60 @@ test('SMTP email service uses mock transport and reports delivery errors without
   assert.equal(messages[0].to, 'user@example.test');
   const failed = createEmailService({ sendMail: async () => { throw new Error('mock delivery failure'); } } as any, 'from@example.test');
   await assert.rejects(() => failed.sendVerificationEmail('user@example.test', 'e'.repeat(64)));
-  assert.equal(createEmailService(null, undefined).isConfigured(), false);
+  const unconfigured = createEmailService(null, undefined);
+  assert.equal(unconfigured.isConfigured(), false);
+  await assert.rejects(
+    () => unconfigured.sendVerificationEmail('user@example.test', 'f'.repeat(64)),
+    EmailDeliveryUnavailableError
+  );
+  await assert.rejects(
+    () => unconfigured.sendPasswordResetEmail('user@example.test', '0'.repeat(64)),
+    EmailDeliveryUnavailableError
+  );
+});
+
+test('unconfigured SMTP fails honestly in non-development mode without exposing tokens or touching accounts', async () => {
+  setEmailService({ configured: false });
+  let dbCalled = false;
+  mockProperty(User, 'findOneAndUpdate', async () => {
+    dbCalled = true;
+    return null;
+  });
+
+  const resetRes = await invoke(requestPasswordReset, { body: { email: 'user@example.test' } });
+  assert.equal(resetRes.statusCode, 503);
+  assert.equal(resetRes.payload.success, false);
+  assert.equal(resetRes.payload.code, 'EMAIL_SERVICE_UNAVAILABLE');
+  assert.equal(dbCalled, false);
+  assert.ok(!('resetToken' in (resetRes.payload.data ?? {})));
+
+  const resendRes = await invoke(resendVerificationEmail, { body: { email: 'user@example.test' } });
+  assert.equal(resendRes.statusCode, 503);
+  assert.equal(resendRes.payload.success, false);
+  assert.equal(resendRes.payload.code, 'EMAIL_SERVICE_UNAVAILABLE');
+  assert.equal(dbCalled, false);
+  assert.ok(!('verificationToken' in (resendRes.payload.data ?? {})));
+
+  let createFields: any;
+  mockProperty(User, 'exists', async () => null);
+  mockProperty(User, 'create', async (fields: any) => {
+    createFields = fields;
+    return fakeUser({
+      id: '507f1f77bcf86cd799439011',
+      name: fields.name,
+      email: fields.email,
+      role: fields.role,
+      isEmailVerified: fields.isEmailVerified,
+    });
+  });
+
+  const regRes = await invoke(register, {
+    body: { fullName: 'No Smtp User', email: 'nosmtp@example.test', password: 'StrongPass123', role: 'seeker' },
+  });
+  assert.equal(regRes.statusCode, 201);
+  assert.equal(createFields.isEmailVerified, false);
+  assert.equal(regRes.payload.data.verificationToken, undefined);
+  assert.match(regRes.payload.message, /delivery is unavailable/i);
 });
 
 test('protect authenticates cookies, rejects bad tokens/accounts, and trusts only database identity', async () => {
@@ -463,7 +516,7 @@ test('existing bcrypt pre-save hook hashes once for newly assigned passwords', a
   assert.equal(await bcrypt.compare(plaintext, user.password), true);
 });
 
-test('production environment requires valid SMTP settings; development may omit them', () => {
+test('SMTP settings are optional at startup in development and production, while partial config fails fast', () => {
   const common = {
     ...process.env,
     MONGODB_URI: 'mongodb://127.0.0.1:27017/isolated-test-only',
@@ -483,7 +536,10 @@ test('production environment requires valid SMTP settings; development may omit 
   assert.notEqual(weakSecret.status, 0);
   assert.ok(!`${weakSecret.stdout}${weakSecret.stderr}`.includes('not-strong'));
   assert.notEqual(run({ ...common, NODE_ENV: 'development', SMTP_HOST: 'smtp.example.test' }).status, 0);
-  assert.notEqual(run({ ...common, NODE_ENV: 'production' }).status, 0);
+  assert.notEqual(run({ ...common, NODE_ENV: 'production', SMTP_HOST: 'smtp.example.test' }).status, 0);
+  const prodWithoutSmtp = run({ ...common, NODE_ENV: 'production' });
+  assert.equal(prodWithoutSmtp.status, 0);
+  assert.match(prodWithoutSmtp.stderr, /SMTP is not configured/i);
   const productionEnv = {
     ...common, NODE_ENV: 'production', SMTP_HOST: 'smtp.example.test', SMTP_PORT: '465',
     SMTP_USER: 'test-user', SMTP_PASS: 'test-password', EMAIL_FROM: 'noreply@example.test',

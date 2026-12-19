@@ -138,6 +138,16 @@ export const requestPasswordReset = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    if (!emailService.isConfigured() && !IS_EXPLICIT_DEVELOPMENT) {
+      sendError(
+        res,
+        503,
+        'Password reset email delivery is currently unavailable. Please configure SMTP or try again later.',
+        { code: 'EMAIL_SERVICE_UNAVAILABLE' }
+      );
+      return;
+    }
+
     const { email } = req.body as PasswordResetRequestInput;
     const resetToken = generatePasswordResetToken();
     const resetTokenHash = hashPasswordResetToken(resetToken);
@@ -223,6 +233,16 @@ export const resendVerificationEmail = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    if (!emailService.isConfigured() && !IS_EXPLICIT_DEVELOPMENT) {
+      sendError(
+        res,
+        503,
+        'Verification email delivery is currently unavailable. Please configure SMTP or try again later.',
+        { code: 'EMAIL_SERVICE_UNAVAILABLE' }
+      );
+      return;
+    }
+
     const { email } = req.body as ResendVerificationInput;
     const verificationToken = generatePasswordResetToken();
     const user = await User.findOneAndUpdate(

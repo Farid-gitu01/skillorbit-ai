@@ -174,7 +174,14 @@ function parseSmtpSettings(nodeEnv: NodeEnv) {
     from: process.env.EMAIL_FROM?.trim(),
   };
   const anyConfigured = Object.values(values).some((value) => value !== undefined && value !== '');
-  if (!anyConfigured && nodeEnv !== 'production') return {};
+  if (!anyConfigured) {
+    if (nodeEnv === 'production') {
+      console.warn(
+        '[env] WARNING: SMTP is not configured. Email delivery features will be unavailable until SMTP settings are provided.'
+      );
+    }
+    return {};
+  }
 
   const requiredNames = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'EMAIL_FROM'] as const;
   const missing = requiredNames.filter((name) => !process.env[name]?.trim());
