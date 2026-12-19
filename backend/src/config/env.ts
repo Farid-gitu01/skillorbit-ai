@@ -42,6 +42,15 @@ function assertRequired(name: string, value: string | undefined): string {
   return value;
 }
 
+function assertMongoUri(value: string | undefined): string {
+  const uri = assertRequired('MONGODB_URI', value).trim();
+  if (!/^mongodb(\+srv)?:\/\//i.test(uri)) {
+    console.error('[env] FATAL: MONGODB_URI must start with "mongodb://" or "mongodb+srv://".');
+    process.exit(1);
+  }
+  return uri;
+}
+
 function assertJwtSecret(value: string | undefined): string {
   const secret = assertRequired('JWT_SECRET', value);
   if (secret.trim().length < 32) {
@@ -49,6 +58,47 @@ function assertJwtSecret(value: string | undefined): string {
     process.exit(1);
   }
   return secret;
+}
+
+function parseClientUrl(raw: string | undefined, nodeEnv: NodeEnv): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    if (nodeEnv === 'production') {
+      console.warn(
+        '[env] WARNING: CLIENT_URL is not set in production. Defaulting to "http://localhost:5173"; set CLIENT_URL to your deployed HTTPS frontend origin before launching.'
+      );
+    }
+    return 'http://localhost:5173';
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    console.error('[env] FATAL: CLIENT_URL must be a valid absolute HTTP/HTTPS URL.');
+    process.exit(1);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    console.error('[env] FATAL: CLIENT_URL must use the http:// or https:// protocol.');
+    process.exit(1);
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    console.error('[env] FATAL: CLIENT_URL must not contain credentials, query strings, or fragments.');
+    process.exit(1);
+  }
+
+  const normalized = trimmed.replace(/\/+$/, '');
+  if (nodeEnv === 'production') {
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' || isLocalHost) {
+      console.warn(
+        '[env] WARNING: CLIENT_URL in production should be a non-localhost HTTPS origin.'
+      );
+    }
+  }
+
+  return normalized;
 }
 
 const jwtDurationMultipliers: Record<string, number> = {
@@ -176,11 +226,11 @@ const smtpSettings = parseSmtpSettings(nodeEnv);
 export const env: Env = {
   NODE_ENV: nodeEnv,
   PORT: port,
-  MONGODB_URI: assertRequired('MONGODB_URI', process.env.MONGODB_URI),
+  MONGODB_URI: assertMongoUri(process.env.MONGODB_URI),
   JWT_SECRET: assertJwtSecret(process.env.JWT_SECRET),
   JWT_EXPIRES_IN: jwtExpiration.value,
   JWT_EXPIRES_IN_SECONDS: jwtExpiration.seconds,
-  CLIENT_URL: process.env.CLIENT_URL ?? 'http://localhost:5173',
+  CLIENT_URL: parseClientUrl(process.env.CLIENT_URL, nodeEnv),
   ...smtpSettings,
   AI_PROVIDER: process.env.AI_PROVIDER?.trim() || undefined,
   AI_API_KEY: process.env.AI_API_KEY?.trim() || undefined,
@@ -193,4 +243,12 @@ export const env: Env = {
 // Warn (not crash) when AI config is absent — it is optional until the AI service is activated
 if (!env.AI_PROVIDER || !env.AI_API_KEY) {
   console.warn('[env] AI_PROVIDER and/or AI_API_KEY are not set. AI features will be unavailable.');
+}
+
+// Warn in production if JWT_SECRET appears to use an example placeholder (without logging the value)
+if (
+  env.NODE_ENV === 'production' &&
+  /(replace_with|your_jwt_secret|changeme|change-me|example-secret)/i.test(env.JWT_SECRET)
+) {
+  console.warn('[env] WARNING: JWT_SECRET appears to contain a placeholder value. Generate a cryptographically random secret.');
 }

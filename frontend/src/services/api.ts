@@ -1,10 +1,27 @@
 import axios, { type AxiosError, type AxiosInstance } from 'axios';
 import type { ApiErrorResponse } from '../types/api.types';
 
-const baseURL: string =
-  import.meta.env?.VITE_API_BASE_URL ??
-  import.meta.env?.VITE_API_URL ??
-  'http://localhost:5000/api';
+function resolveApiBaseUrl(): string {
+  const configured = (
+    import.meta.env?.VITE_API_BASE_URL ??
+    import.meta.env?.VITE_API_URL ??
+    ''
+  ).trim();
+
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+
+  if (import.meta.env?.PROD) {
+    console.error(
+      '[config] VITE_API_BASE_URL is not configured for this production build. Falling back to http://localhost:5000/api.'
+    );
+  }
+
+  return 'http://localhost:5000/api';
+}
+
+const baseURL: string = resolveApiBaseUrl();
 
 /**
  * SkillOrbit AI centralized Axios HTTP client.
