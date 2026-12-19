@@ -96,10 +96,11 @@ const extractOrigin = (urlStr: string | undefined): string | null => {
  *
  * Implements OWASP-recommended Origin/Referer verification on state-changing requests:
  * 1. Safe methods (GET, HEAD, OPTIONS) pass through.
- * 2. If 'sec-fetch-site' is 'cross-site', reject immediately.
- * 3. If 'Origin' header is present, it MUST match an allowed trusted frontend origin.
- * 4. If 'Origin' is absent and 'Referer' is present, its origin MUST match an allowed trusted origin.
- * 5. If both Origin and Referer are absent from a browser, cross-origin requests cannot forge this.
+ * 2. If 'Origin' header is present, it MUST match an allowed trusted frontend origin
+ *    (allows legitimate cross-site deployments such as Vercel -> Render when Origin matches CLIENT_URL).
+ * 3. If 'Origin' is absent and 'Referer' is present, its origin MUST match an allowed trusted origin.
+ * 4. If both Origin and Referer are absent and 'sec-fetch-site' is 'cross-site', reject immediately.
+ * 5. Otherwise allow non-browser requests without Origin, Referer, or cross-site Fetch Metadata.
  */
 export const csrfProtection: RequestHandler = (req, res, next): void => {
   if (!MUTATING_METHODS.has(req.method.toUpperCase())) {
@@ -107,18 +108,9 @@ export const csrfProtection: RequestHandler = (req, res, next): void => {
     return;
   }
 
-  // 1. Check Sec-Fetch-Site (modern browsers automatically send this; cannot be spoofed)
-  const secFetchSite = req.headers['sec-fetch-site'];
-  if (secFetchSite === 'cross-site') {
-    sendError(res, 403, 'Cross-site request forgery blocked: cross-site request', {
-      code: 'CSRF_INVALID_ORIGIN',
-    });
-    return;
-  }
-
   const allowed = getAllowedOrigins();
 
-  // 2. Validate Origin header
+  // 1. Validate Origin header when present (cannot be spoofed by browsers)
   const originHeader = req.get('origin');
   if (originHeader) {
     const normalizedOrigin = originHeader.trim().replace(/\/$/, '');
@@ -132,7 +124,7 @@ export const csrfProtection: RequestHandler = (req, res, next): void => {
     return;
   }
 
-  // 3. Fallback to Referer header if Origin is absent
+  // 2. Fallback to Referer header if Origin is absent
   const refererHeader = req.get('referer');
   if (refererHeader) {
     const refererOrigin = extractOrigin(refererHeader);
@@ -142,8 +134,19 @@ export const csrfProtection: RequestHandler = (req, res, next): void => {
       });
       return;
     }
+    next();
+    return;
   }
 
-  // 4. Request without Origin or Referer (direct API client, automated test, or same-origin tool)
+  // 3. Reject cross-site browser requests that omit both Origin and Referer
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (secFetchSite === 'cross-site') {
+    sendError(res, 403, 'Cross-site request forgery blocked: cross-site request', {
+      code: 'CSRF_INVALID_ORIGIN',
+    });
+    return;
+  }
+
+  // 4. Request without Origin, Referer, or cross-site Fetch Metadata (direct API client, automated test)
   next();
 };

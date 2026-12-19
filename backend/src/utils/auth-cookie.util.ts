@@ -7,7 +7,9 @@ export const AUTH_COOKIE_NAME = 'skillorbit_access';
 const authCookieScope: Pick<CookieOptions, 'httpOnly' | 'secure' | 'sameSite' | 'path'> = {
   httpOnly: true,
   secure: IS_PRODUCTION,
-  sameSite: 'lax',
+  // Production frontend (Vercel) and backend (Render) are cross-site, so cookies require
+  // SameSite=None + Secure; CSRF is enforced by strict Origin/Referer validation.
+  sameSite: IS_PRODUCTION ? 'none' : 'lax',
   path: '/',
 };
 

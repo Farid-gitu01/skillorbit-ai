@@ -222,6 +222,60 @@ test('CSRF: Blocks state-changing requests when Origin matches an untrusted cros
   }
 });
 
+test('CSRF: Allows cross-site requests only when Origin or Referer matches an explicit trusted origin', () => {
+  const trusted = getAllowedOrigins()[0]!;
+
+  // Trusted Origin with Sec-Fetch-Site: cross-site -> allowed
+  let allowedOriginNext = false;
+  csrfProtection(
+    {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'cross-site', origin: trusted },
+      get: (header: string) => (header.toLowerCase() === 'origin' ? trusted : undefined),
+    } as any,
+    createMockResponse() as any,
+    () => {
+      allowedOriginNext = true;
+    }
+  );
+  assert.equal(allowedOriginNext, true);
+
+  // Trusted Referer (no Origin) with Sec-Fetch-Site: cross-site -> allowed
+  let allowedRefererNext = false;
+  csrfProtection(
+    {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'cross-site', referer: `${trusted}/login` },
+      get: (header: string) => (header.toLowerCase() === 'referer' ? `${trusted}/login` : undefined),
+    } as any,
+    createMockResponse() as any,
+    () => {
+      allowedRefererNext = true;
+    }
+  );
+  assert.equal(allowedRefererNext, true);
+
+  // Untrusted Origin (including sibling *.vercel.app) and Origin: null -> blocked 403
+  for (const badOrigin of ['https://evil.example.com', 'https://evil.vercel.app', 'null']) {
+    let badNext = false;
+    const res = createMockResponse();
+    csrfProtection(
+      {
+        method: 'POST',
+        headers: { 'sec-fetch-site': 'cross-site', origin: badOrigin },
+        get: (header: string) => (header.toLowerCase() === 'origin' ? badOrigin : undefined),
+      } as any,
+      res as any,
+      () => {
+        badNext = true;
+      }
+    );
+    assert.equal(badNext, false, `Origin ${badOrigin} must be blocked`);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.code, 'CSRF_INVALID_ORIGIN');
+  }
+});
+
 test('CSRF: Blocks state-changing requests when Sec-Fetch-Site is cross-site', () => {
   let nextCalled = false;
   const req = {
